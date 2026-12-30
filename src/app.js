@@ -9,7 +9,7 @@ const TELL = {
 };
 const pool = new Map(); // every song heard in this session, so undo is instant
 let S = { songs: [], blends: {}, mode: 'full' }, sel = 0, plan = null, undo = [], redo = [], file = null, name = 'My mix', saved = '', loading = 0, mixing = null, exporting = false, made = { key: '', url: '', id: '' }, now = 0, wantPlay = null, up = { state: 'off' }, version = '', nextId = 1, busyAdd = Promise.resolve();
-const audio = $('audio'), fmt = (t) => { t = Math.max(0, Math.floor(t + 1e-6)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s; };
+const audio = $('audio'), vol = $('vol'), fmt = (t) => { t = Math.max(0, Math.floor(t + 1e-6)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s; };
 const base = (p) => p.replace(/^.*[\\/]/, ''), title = (p) => base(p).replace(/\.[^.]+$/, '').replace(/_/g, ' ') || 'Song', el = (t, a, ...k) => { const e = document.createElement(t); for (const [n, v] of Object.entries(a || {})) if (n.startsWith('on')) e.addEventListener(n.slice(2), v); else if (n === 'class') e.className = v; else if (v === true) e.setAttribute(n, ''); else if (v !== false && v != null) e.setAttribute(n, v); e.append(...k); return e; };
 const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); for (const [a, b] of [['viewBox', '0 0 20 20'], ['width', 18], ['height', 18], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', 1.6], ['stroke-linecap', 'round'], ['aria-hidden', 'true']]) s.setAttribute(a, b); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); return s; };
 class Oops extends Error { constructor(code) { super(code); this.code = code; } }
@@ -17,11 +17,12 @@ const ask = async (p) => { const r = await p; if (!r.ok) throw new Oops(r.code);
 const codeOf = (e) => (e instanceof Oops ? e.code : e && e.message === 'CANCELLED' ? 'CANCELLED' : e && (e.name === 'RangeError' || /memory|allocation/i.test(e.message || '')) ? 'MEMORY' : TELL[e && e.message] ? e.message : 'UNKNOWN');
 
 // ---------- messages ----------
+const raise = () => { const b = $('toasts'); if (b.matches(':popover-open')) b.hidePopover(); b.showPopover(); }; // keeps messages in front of any open window
 function toast(text, o = {}) {
   for (const t of $('toasts').children) if (t.dataset.text === text) t.remove();
   const t = el('div', { class: 'toast' + (o.err ? ' err' : ''), role: o.err ? 'alert' : null, 'data-text': text }, el('p', {}, text)); const close = () => t.remove();
   if (o.action) t.append(el('button', { class: 'mini', onclick: () => { close(); o.act(); } }, o.action)); t.append(el('button', { class: 'ic', 'aria-label': 'Close message', onclick: close }, icon('M5 5l10 10M15 5L5 15')));
-  $('toasts').append(t); while ($('toasts').children.length > 4) $('toasts').firstChild.remove(); setTimeout(close, o.err || o.action ? 14000 : 5000);
+  $('toasts').append(t); raise(); while ($('toasts').children.length > 4) $('toasts').firstChild.remove(); setTimeout(close, o.err || o.action ? 14000 : 5000);
 }
 function report(e, who) { const c = codeOf(e); if (c === 'CANCELLED') return; if (c === 'UNKNOWN') api.log(e && (e.stack || e.message) || e); const general = ['DISK_FULL', 'TOO_LONG', 'BAD_PROJECT', 'BUSY', 'UNKNOWN'].includes(c); toast(general ? TELL[c] : '“' + (who || 'This file') + '” ' + TELL[c], { err: true }); }
 window.addEventListener('error', (e) => { api.log('error ' + e.message + ' ' + (e.error && e.error.stack)); }); window.addEventListener('unhandledrejection', (e) => { api.log('rejection ' + (e.reason && e.reason.stack || e.reason)); });
@@ -44,24 +45,31 @@ async function decode(path) {
   for (const x of [L, R]) for (let i = 0; i < x.length; i++) if (!(x[i] > -8 && x[i] < 8)) x[i] = 0;
   return [L, R];
 }
-function addSongs(paths, extra) { // one file at a time keeps memory low
+let epoch = 0, askTrim = true; try { askTrim = localStorage.getItem('askTrim') !== 'no'; } catch { /* not important */ }
+const setAsk = (v) => { askTrim = v; try { localStorage.setItem('askTrim', v ? 'yes' : 'no'); } catch { /* not important */ } };
+function addSongs(paths, extra, ask) { // one file at a time keeps memory low. ask: offer a trim before each song goes in
+  const mine = epoch;
   const run = async () => {
-    const list = paths.filter(Boolean); let added = 0, dup = 0; if (!list.length) return 0; loading += list.length; draw();
+    const list = paths.filter(Boolean); let added = 0, dup = 0, left = list.length, rest = false; if (!left || mine !== epoch) return 0; loading += left; draw();
     for (const [i, p] of list.entries()) {
+      if (mine !== epoch) break;
       try {
         const x = extra && extra[i]; if (!x && S.songs.some((s) => s.path.toLowerCase() === p.toLowerCase())) { dup++; continue; }
         if (S.songs.length >= MAX_SONGS) { toast('A mix can hold up to ' + MAX_SONGS + ' songs.'); break; }
         const old = [...pool.values()].find((q) => q.path === p); let an = old && old.an; if (!an) { const [L, R] = await decode(p); an = (await job({ type: 'analyze', L, R }, [L.buffer, R.buffer])).an; }
-        const s = { id: x && x.id || 's' + nextId++ + '-' + Date.now().toString(36), path: p, name: title(p), an, from: x && x.from != null ? x.from : null, to: x && x.to != null ? x.to : null }; pool.set(s.id, s);
+        let cut = null;
+        if (ask && askTrim && !rest && mine === epoch) { cut = await trimBox({ path: p, name: title(p), an }, { adding: true, from: an.start, to: an.end, at: i + 1, of: list.length }); if (mine !== epoch) break; if (cut === 'skip') { toast('“' + title(p) + '” was not added.'); continue; } if (cut === 'rest') { rest = true; cut = null; } }
+        if (mine !== epoch) break;
+        const s = { id: x && x.id || 's' + nextId++ + '-' + Date.now().toString(36), path: p, name: title(p), an, from: cut ? cut.from : x && x.from != null ? x.from : null, to: cut ? cut.to : x && x.to != null ? x.to : null }; pool.set(s.id, s);
         change(() => S.songs.push({ id: s.id, path: p, from: s.from, to: s.to }), !!extra || added > 0); added++;
         if (!an.beatOk) toast('No clear beat found in “' + s.name + '”, so it will use simple fades.');
-      } catch (e) { report(e, title(p)); } finally { loading--; draw(); }
+      } catch (e) { report(e, title(p)); } finally { loading--; left--; draw(); }
     }
-    loading = Math.max(0, loading); if (dup) toast(dup === 1 ? 'That song is already in the mix.' : dup + ' of those songs are already in the mix.'); draw(); return added;
+    loading = Math.max(0, loading - left); if (dup) toast(dup === 1 ? 'That song is already in the mix.' : dup + ' of those songs are already in the mix.'); draw(); return added;
   };
   return (busyAdd = busyAdd.then(run, run)).catch((e) => { loading = 0; report(e); draw(); return 0; });
 }
-const choose = async () => { try { return await addSongs(await ask(api.pick())); } catch (e) { report(e); return 0; } };
+const choose = async (o) => { try { return await addSongs(await ask(api.pick()), null, !(o && o.quick)); } catch (e) { report(e); return 0; } };
 
 // ---------- state, undo and the plan ----------
 const pair = (i) => S.songs[i].id + '|' + S.songs[i + 1].id, clone = (x) => JSON.parse(JSON.stringify(x)), snapshot = () => ({ app: 'milaap', v: 1, name, mode: S.mode, songs: S.songs.map((s) => ({ ...s })), blends: clone(S.blends) });
@@ -107,7 +115,7 @@ async function playFrom(t) {
 }
 function toggle() { if (wantPlay !== null) { wantPlay = null; draw(); return; } if (!audio.paused) { audio.pause(); return; } playFrom(plan && now >= plan.length - 0.2 ? 0 : now); }
 async function autoMix() {
-  await busyAdd; if (S.songs.length < 2) { const had = S.songs.length; await choose(); if (S.songs.length < 2) { if (S.songs.length && S.songs.length !== had) toast('Add one more song, then press Auto mix.'); return; } }
+  await busyAdd; if (S.songs.length < 2) { const had = S.songs.length; await choose({ quick: true }); if (S.songs.length < 2) { if (S.songs.length && S.songs.length !== had) toast('Add one more song, then press Auto mix.'); return; } }
   change(() => { S.blends = {}; }); sel = 0; now = 0; try { await make(); ready = true; toast('Your mix is ready.', { action: 'Play', act: () => playFrom(0) }); } catch (e) { if (!e.told) report(e); } draw();
 }
 let ready = false;
@@ -128,7 +136,7 @@ const move = (a, b) => { if (b < 0 || b >= S.songs.length || a === b) return; ch
 const dirty = () => S.songs.length && JSON.stringify(snapshot()) !== saved;
 function guard(then) { if (!dirty()) return then(); dialogBox('Save this mix first?', [el('p', {}, 'Your changes to “' + name + '” are not in a project file yet.')], [['Cancel'], ['Don’t save', then], ['Save', async () => { if (await save()) then(); }, true]]); }
 async function save(as) { try { const f0 = as ? null : file; if (!f0 && !S.songs.length) { toast('Add songs before saving.'); return false; } const d = snapshot(), f = await ask(api.saveProject(d, f0)); file = f; name = title(f); saved = JSON.stringify(snapshot()); await ask(api.saveProject(snapshot(), f)); toast('Project saved.'); draw(); return true; } catch (e) { if (codeOf(e) === 'LOCKED') toast('Could not save there. Choose another folder.', { err: true }); else report(e); return false; } }
-function reset() { audio.pause(); if (mixing) mixing.stop = true; wantPlay = null; S = { songs: [], blends: {}, mode: 'full' }; undo = []; redo = []; file = null; name = 'My mix'; saved = ''; now = 0; sel = 0; ready = false; replan(); }
+function reset() { epoch++; if (closeTrim) closeTrim('skip'); audio.pause(); if (mixing) mixing.stop = true; wantPlay = null; S = { songs: [], blends: {}, mode: 'full' }; undo = []; redo = []; file = null; name = 'My mix'; saved = ''; now = 0; sel = 0; ready = false; replan(); }
 async function load(d, f) {
   reset(); name = typeof d.name === 'string' ? d.name.slice(0, 100) : 'My mix'; file = f || null; const want = d.songs.filter((s) => s && typeof s.path === 'string' && typeof s.id === 'string').slice(0, MAX_SONGS), num = (v) => (Number.isFinite(v) ? v : null);
   S.mode = d.mode === 'best' ? 'best' : 'full'; const bl = {}; for (const [k, b] of Object.entries(d.blends || {})) if (b && typeof b === 'object') { const o = {}; if (E.STYLES.includes(b.style)) o.style = b.style; if ([2, 4, 8, 16].includes(b.bars)) o.bars = b.bars; if (Number.isFinite(b.nudge)) o.nudge = b.nudge; if (b.matchKey === false) o.matchKey = false; bl[k] = o; } S.blends = bl;
@@ -137,11 +145,33 @@ async function load(d, f) {
 const open = (f) => guard(async () => { try { const r = await ask(api.openProject(f)); await load(r.data, r.file); saved = JSON.stringify(snapshot()); draw(); } catch (e) { report(e, f ? title(f) : 'That project'); } });
 
 // ---------- trim ----------
-function trim(i) {
-  const s = S.songs[i], q = pool.get(s.id), a = q.an, P = plan.songs[i]; let f = P.a, t = P.b; const min = Math.min(8, a.duration);
-  const c = el('canvas', { width: 1000, height: 220 }), of = el('output', {}), ot = el('output', {}), rf = el('input', { type: 'range', min: 0, max: a.duration, step: 0.1, value: f, 'aria-label': 'Start', oninput: () => { f = Math.min(+rf.value, t - min); up2(); } }), rt = el('input', { type: 'range', min: 0, max: a.duration, step: 0.1, value: t, 'aria-label': 'End', oninput: () => { t = Math.max(+rt.value, f + min); up2(); } });
-  const up2 = () => { rf.value = f; rt.value = t; of.textContent = fmt(f); ot.textContent = fmt(t); const g = c.getContext('2d'), n = a.peaks.length, m = Math.max(...a.peaks); g.clearRect(0, 0, 1000, 220); a.peaks.forEach((v, k) => { const on = k / n * a.duration >= f && k / n * a.duration <= t, h = Math.max(2, v / m * 200); g.fillStyle = on ? COL[i % 3][2] : '#3a4558'; g.fillRect(k / n * 1000, 110 - h / 2, 1.2, h); }); }; up2();
-  dialogBox('Trim “' + q.name + '”', [el('p', {}, 'Choose which part of the song goes in the mix.'), c, el('label', { class: 'rng' }, 'Start', rf, of), el('label', { class: 'rng' }, 'End', rt, ot)], [['Use whole song', () => change(() => { S.songs[i].from = 0; S.songs[i].to = a.duration; })], ['Cancel'], ['Apply', () => change(() => { S.songs[i].from = f; S.songs[i].to = t; }), true]]);
+let closeTrim = null;
+const fine = (t) => fmt(t) + '.' + Math.floor((t + 1e-6) * 10 % 10);
+/* Shows one song's wave with two handles. Answers {from, to}, null for the whole song, 'rest' or 'skip'. */
+function trimBox(q, o) {
+  return new Promise((done) => {
+    const a = q.an, D = a.duration, d = $('trimdlg'), min = Math.min(8, D), i = o.color || 0, au = new Audio(); let f = Math.max(0, Math.min(o.from, D - min)), t = Math.min(D, Math.max(o.to, f + min)), url = '', drag = null, over = false, raf = 0, opening = null; if (!audio.paused) audio.pause(); wantPlay = null;
+    const c = el('canvas', { width: 1200, height: 260, 'aria-hidden': 'true' }), len = el('b', {}), pic = icon('M6 4l10 6-10 6z'), pt = el('span', {}, 'Play this part'), play = el('button', { class: 'pill lblb', onclick: () => listen() }, pic, pt), again = el('input', { type: 'checkbox' }); again.checked = askTrim; again.onchange = () => setAsk(again.checked);
+    const rng = (n, get, set) => { const out = el('output', {}), r = el('input', { type: 'range', min: 0, max: D, step: 0.1, 'aria-label': n, oninput: () => { set(+r.value); show(); } }); return { row: el('label', { class: 'rng' }, n, r, out), sync: () => { r.value = get(); out.textContent = fine(get()); } }; };
+    const setF = (v) => { f = Math.max(0, Math.min(v, t - min)); if (!au.paused) au.currentTime = f; }, setT = (v) => { t = Math.min(D, Math.max(v, f + min)); }, R1 = rng('Start', () => f, setF), R2 = rng('End', () => t, setT);
+    const show = () => { R1.sync(); R2.sync(); len.textContent = fmt(t - f) + ' of ' + fmt(D); const g = c.getContext('2d'), n = a.peaks.length, m = Math.max(...a.peaks) || 1, x = (v) => 12 + v / D * 1176; g.clearRect(0, 0, 1200, 260); g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(x(f), 0, x(t) - x(f), 260); a.peaks.forEach((v, k) => { const s = k / n * D, h = Math.max(3, v / m * 220); g.fillStyle = s >= f && s <= t ? COL[i % 3][2] : '#465268'; g.fillRect(x(s), 130 - h / 2, 1.4, h); }); g.fillStyle = '#fff'; for (const v of [f, t]) { g.fillRect(x(v) - 2, 0, 4, 260); g.beginPath(); g.roundRect(x(v) - 10, 105, 20, 50, 8); g.fill(); } if (url && au.currentTime > f && au.currentTime < t) { g.fillStyle = '#f0247c'; g.fillRect(x(au.currentTime) - 1.5, 0, 3, 260); } };
+    const face = () => { const on = !au.paused; pic.firstChild.setAttribute('d', on ? 'M7 4v12M13 4v12' : 'M6 4l10 6-10 6z'); pt.textContent = on ? 'Pause' : 'Play this part'; };
+    const run = () => { cancelAnimationFrame(raf); if (over) return; if (!au.paused) { if (au.currentTime >= t) { au.pause(); au.currentTime = f; } show(); raf = requestAnimationFrame(run); } };
+    async function listen() { if (!au.paused) { au.pause(); return; } try { if (!url) { opening = opening || ask(api.read(q.path)); const b = await opening; if (over) return; if (!url) { url = URL.createObjectURL(new Blob([b])); au.src = url; } } if (au.currentTime < f || au.currentTime >= t - 0.1) au.currentTime = f; au.volume = +vol.value; await au.play(); run(); } catch (e) { opening = null; if (!over && e.name !== 'AbortError') { if (e instanceof Oops) report(e, q.name); else toast('Could not play sound. Check that speakers or headphones are connected, then try again.', { err: true }); } } }
+    au.onplay = au.onpause = () => { if (!over) { face(); show(); } };
+    const at = (e) => { const b = c.getBoundingClientRect(); return ((e.clientX - b.left) / b.width * 1200 - 12) / 1176 * D; };
+    c.onpointerdown = (e) => { const v = at(e); drag = Math.abs(v - f) <= Math.abs(v - t) ? setF : setT; c.setPointerCapture(e.pointerId); drag(v); show(); }; c.onpointermove = (e) => { if (drag) { drag(at(e)); show(); } }; c.onpointerup = c.onpointercancel = () => { drag = null; };
+    const end = (v) => { if (over) return; over = true; closeTrim = null; cancelAnimationFrame(raf); au.pause(); au.removeAttribute('src'); if (url) URL.revokeObjectURL(url); d.oncancel = d.onkeydown = d.onclose = null; if (d.open) d.close(); done(v); }; closeTrim = end;
+    d.oncancel = (e) => { e.preventDefault(); end('skip'); }; d.onclose = () => end('skip'); d.onkeydown = (e) => { if (e.key === ' ' && !/^(button|input)$/i.test(e.target.tagName)) { e.preventDefault(); listen(); } };
+    const picked = () => end(f <= a.start + 0.05 && t >= a.end - 0.05 && o.adding ? null : { from: f, to: t }), more = o.adding && o.at < o.of;
+    d.replaceChildren(el('h2', {}, 'Trim “' + q.name + '”'), el('p', {}, (o.of > 1 ? 'Song ' + o.at + ' of ' + o.of + '. ' : '') + (o.adding ? 'Drag the white handles to choose the part that goes in the timeline.' : 'Drag the white handles to choose which part goes in the mix.')), c, R1.row, R2.row, el('div', { class: 'row listen' }, play, el('span', { class: 'dim' }, 'Selected ', len), el('span', { class: 'grow' }), o.adding ? el('label', { class: 'check' }, again, 'Ask for every new song') : ''),
+      el('div', { class: 'row' }, el('button', { class: 'pill', onclick: () => end('skip') }, o.adding ? 'Don’t add' : 'Cancel'), more ? el('button', { class: 'pill', onclick: () => end('rest') }, 'Add all whole') : '', el('button', { class: 'pill', onclick: () => end(null) }, o.adding ? 'Add whole song' : 'Use whole song'), el('button', { class: 'primary', id: 'trimok', onclick: picked }, o.adding ? 'Add this part' : 'Apply')));
+    show(); if (!d.open) d.showModal(); if ($('toasts').children.length) raise(); $('trimok').focus();
+  });
+}
+async function trim(i) {
+  const s = S.songs[i], q = pool.get(s.id), P = plan && plan.songs[i]; if (!P || closeTrim) return; const v = await trimBox(q, { from: P.a, to: P.b, color: i }); if (v === 'skip') return;
+  const k = S.songs.findIndex((x) => x.id === s.id); if (k >= 0) change(() => { S.songs[k].from = v ? v.from : 0; S.songs[k].to = v ? v.to : q.an.duration; });
 }
 
 // ---------- drawing ----------
@@ -183,9 +213,9 @@ function drawUpdate() { const b = $('update'); b.hidden = !['ready', 'downloadin
 const installUpdate = () => { if (up.state !== 'ready') return; dialogBox('Update ' + up.version + ' is ready', [el('p', {}, 'Milaap will close, update and open again. Your mix is kept.')], [['Later, when I close the app'], ['Update now', async () => { await api.saveSession({ ...snapshot(), file, saved }); const r = await api.updateInstall(); if (!r.ok) toast(TELL[r.code] || TELL.UNKNOWN, { err: true }); }, true]]); };
 async function checkUpdate() { toast('Checking for updates.'); const r = await api.updateCheck(), s = r.ok ? r.data : { state: 'error' }; if (s.state === 'ready') installUpdate(); else toast({ off: 'Updates are not connected in this copy yet.', latest: 'You have the latest version, ' + version + '.', error: 'Could not check for updates. Check your internet connection and try again.', downloading: 'A new version is downloading. You will see a button when it is ready.' }[s.state] || 'You have the latest version, ' + version + '.'); }
 const keysHelp = () => dialogBox('Keyboard shortcuts', [el('table', {}, ...[['Play or pause', 'Space'], ['Back or forward 5 seconds', 'Left, Right'], ['Add songs', 'Ctrl + I'], ['Auto mix', 'Ctrl + M'], ['Export mix', 'Ctrl + E'], ['Undo, redo', 'Ctrl + Z, Ctrl + Y'], ['Save, open project', 'Ctrl + S, Ctrl + O'], ['Move a selected song', 'Alt + Up, Alt + Down']].map((r) => el('tr', {}, el('td', {}, r[0]), el('td', {}, r[1]))))], [['Close', null, true]]);
-const howTo = () => dialogBox('How to make a mix', [el('p', {}, '1. Drop two or more songs into the window, or press Add songs.'), el('p', {}, '2. Press the big pink Auto mix button. Milaap matches speed, key and loudness for you.'), el('p', {}, '3. Press play to listen, then Export mix to save it.'), el('p', {}, 'Want to change a join? Click it on the timeline and pick another style. If the drums sound off, use Shift beat.')], [['Got it', null, true]]);
+const howTo = () => dialogBox('How to make a mix', [el('p', {}, '1. Drop two or more songs into the window, or press Add songs. Trim each one if you like, or add it whole.'), el('p', {}, '2. Press the big pink Auto mix button. Milaap matches speed, key and loudness for you.'), el('p', {}, '3. Press play to listen, then Export mix to save it.'), el('p', {}, 'Want to change a join? Click it on the timeline and pick another style. If the drums sound off, use Shift beat.')], [['Got it', null, true]]);
 const about = () => dialogBox('Milaap ' + version, [el('p', {}, 'Created by Happy Arora'), el('p', {}, 'Joins your songs into one mix, like a DJ. Only mix and share music that you have the right to use.'), el('p', { class: 'dim' }, 'Uses Electron, LAME for JavaScript (LGPL) and the Onest and Unbounded fonts (OFL).')], [['Close', null, true]]);
-const MENUS = { File: () => [['New mix', () => guard(reset), 'Ctrl+N'], ['Open project', () => open(), 'Ctrl+O'], ['Save project', () => save(), 'Ctrl+S', !S.songs.length], ['Save project as', () => save(true), 'Ctrl+Shift+S', !S.songs.length], ['Add songs', choose, 'Ctrl+I'], ['Export mix', exportMix, 'Ctrl+E', !S.songs.length || exporting]], Edit: () => [['Undo', () => step(undo, redo), 'Ctrl+Z', !undo.length], ['Redo', () => step(redo, undo), 'Ctrl+Y', !redo.length], ['Remove all songs', () => change(() => { S.songs = []; }), '', !S.songs.length]], Mix: () => [['Auto mix', autoMix, 'Ctrl+M', !!mixing || !!loading], ['Best order', bestOrder, '', S.songs.length < 3], [S.mode === 'full' ? 'Use best parts only' : 'Use full songs', () => setMode(S.mode === 'full' ? 'best' : 'full'), '', !S.songs.length], ['Reset all blends', () => change(() => { S.blends = {}; }), '', S.songs.length < 2]], Help: () => [['How to make a mix', howTo], ['Keyboard shortcuts', keysHelp], ['Check for updates', checkUpdate], ['Open log folder', () => api.logs()], ['About Milaap', about]] };
+const MENUS = { File: () => [['New mix', () => guard(reset), 'Ctrl+N'], ['Open project', () => open(), 'Ctrl+O'], ['Save project', () => save(), 'Ctrl+S', !S.songs.length], ['Save project as', () => save(true), 'Ctrl+Shift+S', !S.songs.length], ['Add songs', choose, 'Ctrl+I'], [askTrim ? 'Stop asking to trim new songs' : 'Ask to trim new songs', () => { setAsk(!askTrim); toast(askTrim ? 'Milaap will offer a trim for each new song.' : 'New songs will go in whole. You can still trim them from the song list.'); }], ['Export mix', exportMix, 'Ctrl+E', !S.songs.length || exporting]], Edit: () => [['Undo', () => step(undo, redo), 'Ctrl+Z', !undo.length], ['Redo', () => step(redo, undo), 'Ctrl+Y', !redo.length], ['Remove all songs', () => change(() => { S.songs = []; }), '', !S.songs.length]], Mix: () => [['Auto mix', autoMix, 'Ctrl+M', !!mixing || !!loading], ['Best order', bestOrder, '', S.songs.length < 3], [S.mode === 'full' ? 'Use best parts only' : 'Use full songs', () => setMode(S.mode === 'full' ? 'best' : 'full'), '', !S.songs.length], ['Reset all blends', () => change(() => { S.blends = {}; }), '', S.songs.length < 2]], Help: () => [['How to make a mix', howTo], ['Keyboard shortcuts', keysHelp], ['Check for updates', checkUpdate], ['Open log folder', () => api.logs()], ['About Milaap', about]] };
 const setMode = (m) => { if (m !== S.mode) change(() => { S.mode = m; }); };
 let openMenu = null; const closeMenu = () => { if (openMenu) { openMenu.querySelector('.menu').remove(); openMenu.firstChild.setAttribute('aria-expanded', 'false'); openMenu = null; } };
 for (const [t, items] of Object.entries(MENUS)) { const show = () => { closeMenu(); openMenu = box; box.firstChild.setAttribute('aria-expanded', 'true'); box.append(el('div', { class: 'menu' }, ...items().map(([n, f, k, off]) => el('button', { disabled: !!off, onclick: () => { closeMenu(); f(); } }, n, el('kbd', {}, k || ''))))); }; const box = el('div', {}, el('button', { 'aria-expanded': 'false', 'aria-haspopup': 'true', onclick: (e) => { e.stopPropagation(); if (openMenu === box) closeMenu(); else show(); }, onpointerenter: () => { if (openMenu && openMenu !== box) show(); } }, t)); $('menus').append(box); }
@@ -194,17 +224,17 @@ $('add').onclick = $('drop').onclick = choose; $('auto').onclick = autoMix; $('o
 for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => setMode(b.dataset.mode);
 for (const b of document.querySelectorAll('[data-o]')) b.onclick = () => { const o = S.blends[pair(sel)] || {}, B = plan.blends[sel]; if (b.dataset.o.startsWith('nudge')) { const v = (o.nudge || 0) + (b.dataset.o.endsWith('+') ? 1 : -1); if (Math.abs(v) <= 4) setBlend({ nudge: v }); return; } const L = [2, 4, 8, 16], at = L.findIndex((x) => x >= B.bars), k = Math.max(0, Math.min(3, at + (b.dataset.o.endsWith('+') ? 1 : -1))); setBlend({ bars: L[k] }); requestAnimationFrame(() => { if (plan.blends[sel] && plan.blends[sel].bars < L[k]) toast('These songs are too short for a longer blend.'); }); };
 $('track').onclick = (e) => { if (!plan) return; const r = $('track').getBoundingClientRect(), t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * plan.length; now = t; if (!stale() && !audio.paused) audio.currentTime = Math.min(t, plan.length - 0.05); drawPlay(); };
-const vol = $('vol'); vol.oninput = () => { audio.volume = +vol.value; try { localStorage.setItem('vol', vol.value); } catch { /* not important */ } }; try { const v = parseFloat(localStorage.getItem('vol')); if (v >= 0 && v <= 1) vol.value = v; } catch { /* not important */ } audio.volume = +vol.value;
+vol.oninput = () => { audio.volume = +vol.value; try { localStorage.setItem('vol', vol.value); } catch { /* not important */ } }; try { const v = parseFloat(localStorage.getItem('vol')); if (v >= 0 && v <= 1) vol.value = v; } catch { /* not important */ } audio.volume = +vol.value;
 audio.onplay = audio.onpause = drawPlay; audio.onended = () => { now = plan ? plan.length : 0; drawPlay(); }; new ResizeObserver(draw).observe($('track'));
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeMenu(); return; } if ($('dlg').open) return; const k = e.key.toLowerCase();
+  if (e.key === 'Escape') { closeMenu(); return; } if ($('dlg').open || $('trimdlg').open) return; const k = e.key.toLowerCase();
   if (e.ctrlKey || e.metaKey) { const f = { n: () => guard(reset), o: () => open(), s: () => save(e.shiftKey), i: choose, e: () => S.songs.length && !exporting && exportMix(), m: () => !mixing && !loading && !exporting && autoMix(), z: () => (e.shiftKey ? step(redo, undo) : step(undo, redo)), y: () => step(redo, undo) }[k]; if (f) { e.preventDefault(); f(); } return; }
   if (/^(input|select|textarea)$/i.test(e.target.tagName) && e.target.type !== 'checkbox') return; if (e.key === ' ' && !/^(button|input)$/i.test(e.target.tagName)) { e.preventDefault(); if (plan) toggle(); } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && plan && !e.altKey) { now = Math.max(0, Math.min(plan.length - 0.05, now + (e.key === 'ArrowLeft' ? -5 : 5))); if (!stale() && !audio.paused) audio.currentTime = now; drawPlay(); }
 });
 const isFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files'); let over = 0;
 addEventListener('dragover', (e) => { if (isFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }); addEventListener('dragenter', (e) => { if (isFiles(e)) { over++; document.body.classList.add('over'); } }); addEventListener('dragleave', (e) => { if (isFiles(e) && --over <= 0) { over = 0; document.body.classList.remove('over'); } });
-addEventListener('drop', (e) => { e.preventDefault(); over = 0; document.body.classList.remove('over'); if (!isFiles(e)) return; const p = [...e.dataTransfer.files].map(api.pathOf).filter(Boolean), pr = p.find((x) => /\.milaap$/i.test(x)); if (pr) open(pr); else if (p.length) addSongs(p); else toast('Save the song to your computer first, then drop the file here.'); });
-api.onUpdate((u) => { up = u; draw(); }); const opened = (o) => { if (!o) return; if (o.project) open(o.project); else if (o.songs.length) addSongs(o.songs); }; api.onOpen(opened);
+addEventListener('drop', (e) => { e.preventDefault(); over = 0; document.body.classList.remove('over'); if (!isFiles(e)) return; const p = [...e.dataTransfer.files].map(api.pathOf).filter(Boolean), pr = p.find((x) => /\.milaap$/i.test(x)); if (pr) open(pr); else if (p.length) addSongs(p, null, true); else toast('Save the song to your computer first, then drop the file here.'); });
+api.onUpdate((u) => { up = u; draw(); }); const opened = (o) => { if (!o) return; if (o.project) open(o.project); else if (o.songs.length) addSongs(o.songs, null, true); }; api.onOpen(opened);
 (async () => { paint(); try { const r = await ask(api.start()); version = r.version; const u = await api.updateState(); if (u.ok) up = u.data; if (r.session && r.session.songs.length) { await load(r.session, typeof r.session.file === 'string' ? r.session.file : null); saved = typeof r.session.saved === 'string' ? r.session.saved : ''; } if (r.crashed) toast('Milaap had to restart itself. Your mix was kept.'); opened(r.open); draw(); } catch (e) { report(e); } document.body.dataset.started = '1'; })();
 window.milaapTest = { get state() { return { songs: S.songs.length, loading, mixing: !!mixing, exporting, stale: stale(), made, now, paused: audio.paused, blends: plan && plan.blends.map((b) => ({ style: b.style, bars: b.bars, sync: b.sync, t0: b.t0, t1: b.t1, shift: b.shift })), length: plan && plan.length, names: S.songs.map((s) => pool.get(s.id).name), file, name }; }, addSongs, make, load };
 }

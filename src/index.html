@@ -47,8 +47,8 @@
   <select id="format" aria-label="File type"><option value="mp3">MP3, 320 kbps</option><option value="wav">WAV, full quality</option></select>
   <button id="export" class="primary"><span id="expbar"></span><span class="lbl" id="exptext">Export mix</span></button>
 </footer>
-<div id="toasts" role="status" aria-live="polite"></div>
-<dialog id="dlg"></dialog>
+<div id="toasts" popover="manual" role="status" aria-live="polite"></div>
+<dialog id="dlg"></dialog><dialog id="trimdlg" class="wide"></dialog>
 <audio id="audio" preload="auto"></audio>
 <script src="engine.js"></script><script src="app.js"></script>
 </body>
