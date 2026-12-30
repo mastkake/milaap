@@ -1,0 +1,78 @@
+{
+  "name": "milaap",
+  "productName": "Milaap",
+  "version": "1.0.0",
+  "description": "Joins your songs into one DJ-style mix",
+  "author": "Happy Arora",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/engine.test.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  },
+  "build": {
+    "appId": "com.happyarora.milaap",
+    "productName": "Milaap",
+    "copyright": "Copyright © 2026 Happy Arora",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "encoder.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Milaap-Setup-${version}.${ext}"
+    },
+    "fileAssociations": [
+      {
+        "ext": "milaap",
+        "name": "Milaap project",
+        "role": "Editor"
+      }
+    ],
+    "portable": {
+      "artifactName": "Milaap-Try-${version}.${ext}"
+    }
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
+  }
+}

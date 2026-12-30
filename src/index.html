@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+<title>Milaap</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg class="backdrop" aria-hidden="true" viewBox="0 0 1440 980" preserveAspectRatio="xMidYMid slice">
+<defs><linearGradient id="ga" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c5468"/><stop offset="1" stop-color="#2b1f52"/></linearGradient><linearGradient id="gb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3d2a6b"/><stop offset="1" stop-color="#5a1239"/></linearGradient></defs>
+<path d="M-60 210C220 40 420 330 720 220S1240 -60 1520 130V470C1240 330 1060 560 740 520S260 380 -60 600Z" fill="url(#ga)"/><path d="M-60 720C240 540 480 820 800 700S1260 500 1520 640V860C1240 760 1080 960 780 930S240 830 -60 960Z" fill="url(#gb)"/><circle cx="1210" cy="150" r="150" fill="#6a1644"/><circle cx="150" cy="860" r="170" fill="#17495c"/>
+</svg>
+<header>
+  <div class="brand">Milaap</div><div class="by">Created by Happy Arora</div>
+  <nav id="menus" aria-label="Menu"></nav>
+  <div id="title" class="grow"></div>
+  <button id="update" class="pill-s" hidden></button>
+</header>
+<main>
+  <section class="glass stage" aria-label="Mix">
+    <div class="row top">
+      <h1 id="headline">Your mix</h1>
+      <p id="help"></p>
+      <button id="add" class="pill">Add songs</button>
+      <button id="auto" class="auto"><span id="autobar"></span><span class="lbl"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M10 3l2.200 5.800L18 11l-5.800 2.200L10 19l-2.200-5.800L2 11l5.800-2.200zM19 2l.9 2.300L22 5.200l-2.100.9L19 8.400l-.9-2.300L16 5.200l2.100-.9zM18.500 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span id="autotext">Auto mix</span></span></button>
+    </div>
+    <div id="track"><canvas id="wave" aria-hidden="true"></canvas><div id="marks"></div><div id="head" hidden><span id="headtime"></span></div></div>
+    <button id="drop" hidden><b>Drop your songs here</b><span>or click to choose them. Two or more songs make a mix.</span></button>
+  </section>
+  <div class="cols">
+    <section class="glass songs" aria-label="Songs"><div class="row h"><h2>Songs</h2><button id="order" class="mini">Best order</button></div><ol id="songs"></ol></section>
+    <section class="glass blend" aria-label="Blend editor"><div class="row h"><h2 id="btitle">Blend</h2><span class="grow"></span><span id="binfo" class="dim nw"></span><button id="all" class="mini">Use for all blends</button></div>
+      <div id="bbody"><div id="bands"></div><div id="styles" class="chips" role="group" aria-label="Blend style"></div>
+      <div class="row opts"><span class="step"><span>Length</span><button data-o="bars-" aria-label="Shorter blend">−</button><output id="bars"></output><button data-o="bars+" aria-label="Longer blend">+</button></span><span class="step" title="If the drums sound off, move the next song by one beat"><span>Shift beat</span><button data-o="nudge-" aria-label="Next song one beat earlier in its bar">−</button><output id="nudge"></output><button data-o="nudge+" aria-label="Next song one beat later in its bar">+</button></span><label class="check"><input type="checkbox" id="mk"> Match key</label></div></div>
+    </section>
+    <section class="glass fit" aria-label="Match"><h2>How well they fit</h2><div id="fits"></div><p id="note" class="dim"></p></section>
+  </div>
+</main>
+<footer class="glass">
+  <button id="play" aria-label="Play"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="#0a0b0f"><path id="playicon" d="M6 2.500v17L19.500 11z"/></svg></button>
+  <button id="hear" class="pill">Hear this blend</button>
+  <div class="clock"><span id="now">0:00</span> <small id="total"></small></div>
+  <label class="vol"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#f5f8fd" stroke-width="1.600" stroke-linejoin="round"><path d="M3 7.500v5h3l4 3.500V4L6 7.500zM13 7a4 4 0 010 6M15.500 4.500a7.500 7.500 0 010 11"/></svg><input id="vol" type="range" min="0" max="1" step="0.010" value="0.900" aria-label="Volume"></label>
+  <div class="grow"></div>
+  <div class="seg" role="group" aria-label="Mix length"><button data-mode="full">Full songs</button><button data-mode="best">Best parts</button></div>
+  <select id="format" aria-label="File type"><option value="mp3">MP3, 320 kbps</option><option value="wav">WAV, full quality</option></select>
+  <button id="export" class="primary"><span id="expbar"></span><span class="lbl" id="exptext">Export mix</span></button>
+</footer>
+<div id="toasts" role="status" aria-live="polite"></div>
+<dialog id="dlg"></dialog>
+<audio id="audio" preload="auto"></audio>
+<script src="engine.js"></script><script src="app.js"></script>
+</body>
+</html>
