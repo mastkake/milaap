@@ -15,8 +15,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -27,12 +27,26 @@ jobs:
         run: |
           BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
           npm version "$BASE.${{ github.run_number }}" --no-git-tag-version
-      - name: Build and publish
+      - name: Build installer
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           if [ -z "$CSC_LINK" ]; then unset CSC_LINK CSC_KEY_PASSWORD; fi
-          npx electron-builder --win nsis --x64 --publish always -c.publish.provider=github -c.publish.owner=${{ github.repository_owner }} -c.publish.repo=${{ github.event.repository.name }} -c.publish.releaseType=release
+          npx electron-builder --win nsis --x64 --publish never -c.publish.provider=github -c.publish.owner=${{ github.repository_owner }} -c.publish.repo=${{ github.event.repository.name }}
+      # One step makes the release with all three files, so users never see a half-finished one.
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          FILES=("dist/Milaap-Setup-$V.exe" "dist/Milaap-Setup-$V.exe.blockmap" "dist/latest.yml")
+          for f in "${FILES[@]}" dist/win-unpacked/resources/app-update.yml; do test -s "$f" || { echo "::error::$f was not built"; exit 1; }; done
+          grep -q "version: $V" dist/latest.yml
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" "${FILES[@]}" --clobber
+          else
+            gh release create "v$V" "${FILES[@]}" --title "Milaap $V" --notes "Download Milaap-Setup-$V.exe to install. Installed copies update themselves." --target "$GITHUB_SHA" --latest
+          fi
